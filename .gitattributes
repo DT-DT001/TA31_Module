@@ -1,0 +1,9 @@
+* text=auto eol=lf
+*.epro2 binary
+*.xlsx binary
+*.pdf binary
+*.zip binary
+*.ico binary
+*.wav binary
+*.bin binary
+*.exe binary
