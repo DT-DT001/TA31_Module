@@ -151,11 +151,15 @@ static void report(void)
 static void handle(char op, uint8_t tag, uint32_t offset, const uint8_t *p, unsigned n)
 {
     if (init_error) return;
-    if (op == 'C' && (n == 16 || n == 17)) {
+    if (op == 'H' && !n) {
+        // Out-of-band capability probe. Preserve the original ACB1 report.
+        static const char caps[] = "CAP MIC4\n";
+        uart_write_bytes(PORT, caps, sizeof(caps) - 1);
+    } else if (op == 'C' && (n == 16 || n == 17 || (n == 18 && p[17] <= 1))) {
         const int8_t *args = (const int8_t *)p;
-        cfg_error = codec_mbias(n == 17 ? p[16] : 2);
+        cfg_error = codec_mbias(n >= 17 ? p[16] : 2);
         if (cfg_error == ESP_OK) {
-            cfg_error = codec_config(args[0], args[1], args[2], args[3], args[4], args[5], args + 6);
+            cfg_error = codec_config(args[0], args[1], args[2], args[3], args[4], args[5], args + 6, n == 18 && p[17]);
         }
         config_id = offset;
     } else if (op == 'M' && n == 3) {
@@ -244,7 +248,7 @@ void app_main(void)
     init_error = codec_init();
     if (!init_error) {
         const int8_t flat[10] = {0};
-        init_error = codec_config(false, -36, false, 24, 24, false, flat);
+        init_error = codec_config(false, -36, false, 24, 24, false, flat, false);
     }
     if (!init_error) {
         capture_init();

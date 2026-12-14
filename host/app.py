@@ -206,7 +206,7 @@ def clock(seconds):
 class Console(QMainWindow):
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("AC101B 音频控制台")
+        self.setWindowTitle("AC101B 音频控制台 · 全双工 AEC")
         self.setWindowIcon(icon("logo"))
         self.setAcceptDrops(True)
         self.link = Link()
@@ -217,6 +217,7 @@ class Console(QMainWindow):
         self.decoder.progress.connect(lambda n: self.track.setText(f"正在解码  {n}%   ·   {self.path.name}"))
         self.settings = QSettings("AC101B", "AudioConsole")
         self.diag = None
+        self.pending_headset_test = False
         self.presets_db = dict(PRESETS)
         try:
             saved = json.loads(self.settings.value("presets", "{}"))
@@ -314,12 +315,21 @@ class Console(QMainWindow):
 
     def input_panel(self):
         box, layout = panel()
+        self.input_source = QComboBox()
+        self.input_source.addItems(["板载 MIC 2", "耳麦 MIC 4"])
+        self.input_source.setToolTip("第二路共用 ADC2 和增益。选择耳麦不改变音频输出。")
+        self.input_source.currentIndexChanged.connect(self.change_input)
+        self.headset_test = button("耳麦测试", self.test_headset)
+        self.headset_test.setToolTip("暂停播放并切到 CTIA 四段耳麦。先安静 1 秒，再说话 5 秒。只测电平，不录音。")
+        layout.addLayout(row(label("第二路"), self.input_source, None, self.headset_test))
         layout.addLayout(row(label("输入电平", "heading"), label("dBFS", "secondary"),
                              None, label("增益 / dB", "secondary")))
+        self.input_names = []
         self.meters, self.readings, self.gains = [], [], []
         for i, name in enumerate(("MIC 1", "MIC 2", "右回采")):
             mic = label(name)
-            mic.setFixedWidth(43)
+            mic.setFixedWidth(49)
+            self.input_names.append(mic)
             meter, reading = Meter(), label("—", "freq", True)
             reading.setFixedWidth(38)
             self.meters.append(meter)
@@ -334,12 +344,80 @@ class Console(QMainWindow):
             layout.addLayout(row(mic, meter, reading, gain, space=6))
         self.bias = QComboBox()
         self.bias.addItems(["关闭", "1.88 V", "2.09 V", "2.33 V", "2.50 V"])
-        self.bias.setCurrentIndex(2)
-        self.bias.setToolTip("U1、U2 共用 MBIAS。切换后电平会短暂波动，重启软件默认 2.09 V。")
-        self.bias.currentIndexChanged.connect(self.apply)
-        layout.addLayout(row(label("双麦偏置"), None, self.bias))
-        layout.addWidget(label("回采来自右功放，仅扬声器模式有效。", "secondary"))
+        saved = self.bias.findText(str(self.settings.value("boardMicBias", "2.50 V")))
+        self.bias.setCurrentIndex(saved if saved >= 0 else self.bias.findText("2.50 V"))
+        self.bias.setToolTip("U1、U2 共用 MBIAS。记住上次选择，包括关闭。耳麦使用独立的 2.09 V 偏置。")
+        self.bias.currentTextChanged.connect(self.change_bias)
+        layout.addLayout(row(label("板载麦偏置"), None, self.bias))
+        self.input_note = label("", "secondary")
+        layout.addWidget(self.input_note)
         return box
+
+    def change_bias(self, value):
+        self.settings.setValue("boardMicBias", value)
+        self.apply()
+
+    def select_input(self, headset):
+        self.input_source.blockSignals(True)
+        self.input_source.setCurrentIndex(int(headset))
+        self.input_source.blockSignals(False)
+
+    def change_input(self):
+        self.pending_headset_test = False
+        self.apply()
+        self.update_state()
+
+    def test_headset(self):
+        if not self.headset_test.isEnabled():
+            return
+        self.play_after_decode = False
+        self.link.pause()
+        self.select_input(True)
+        self.apply()
+        self.diagnose()
+        self.pending_headset_test = True
+        self.tabs.button(1).setChecked(True)
+        self.pages.setCurrentIndex(1)
+        self.update_state()
+
+    def sync_input(self, state):
+        live = state["connected"]
+        ready = live and state["input_ready"]
+        headset = live and state["headset"]
+        supported = state["headset_supported"]
+        recording = state["rec"]["active"]
+        if not live:
+            self.select_input(False)
+        if self.pending_headset_test:
+            if not (live and supported and self.diag.isVisible() and
+                    self.input_source.currentIndex() == 1 and not recording):
+                self.pending_headset_test = False
+            elif ready and headset and state["config_ok"]:
+                self.pending_headset_test = not self.diag.begin()
+        testing = self.diag is not None and self.diag.start is not None and not self.diag.finished
+        can_switch = ready and supported and not recording
+        self.input_source.setEnabled(can_switch)
+        self.headset_test.setEnabled(can_switch and not self.pending_headset_test and not testing)
+        self.input_names[1].setText("耳麦" if headset else "MIC 2")
+        if not live:
+            note = "连接设备后可测试 CTIA 四段耳麦。"
+        elif not ready:
+            note = "正在配置输入，等待麦克风偏置稳定…"
+        elif not supported:
+            note = "耳麦测试需更新 ESP32-P4 固件。"
+        elif recording:
+            note = "录音中，停止录音后可切换第二路。"
+        elif self.bias.currentIndex() == 0:
+            note = "板载偏置已关，耳麦独立供电。" if headset else "板载麦偏置已关，请选电压恢复拾音。"
+        elif headset:
+            note = "耳麦独立偏置 2.09 V，使用第二路增益。"
+        else:
+            note = "回采来自右功放，仅扬声器模式有效。"
+        self.input_note.setText(note)
+        for meter, text, db in zip(self.meters, self.readings, state["levels"]):
+            meter.level = db if ready else -96
+            meter.update()
+            text.setText(f"{db:.1f}" if ready and db > -96 else "—")
 
     def tools_panel(self):
         box, layout = panel()
@@ -539,11 +617,22 @@ class Console(QMainWindow):
 
     def apply(self):
         self.pending.stop()
-        self.link.set_config(
-            "hp" if self.output.checkedId() == 1 else "spk",
-            self.volume.value(), self.mute.isChecked(), self.gains[0].value(), self.gains[1].value(),
-            not self.bypass.isChecked(), [slider.value() for slider in self.bands], self.bias.currentIndex(),
-        )
+        state = self.link.snapshot()
+        if not state["headset_supported"] or state["rec"]["active"]:
+            self.select_input(state["headset"])
+        try:
+            self.link.set_config(
+                "hp" if self.output.checkedId() == 1 else "spk",
+                self.volume.value(), self.mute.isChecked(), self.gains[0].value(), self.gains[1].value(),
+                not self.bypass.isChecked(), [slider.value() for slider in self.bands], self.bias.currentIndex(),
+                headset=self.input_source.currentIndex() == 1,
+            )
+        except (RuntimeError, ValueError):
+            # A USB disconnect can race the snapshot above. Preserve validation
+            # failures whenever the connection is still active.
+            if self.link.snapshot()["connected"]:
+                raise
+            self.select_input(False)
 
     def browse(self):
         path, _ = QFileDialog.getOpenFileName(
@@ -630,10 +719,7 @@ class Console(QMainWindow):
                            f"缓冲欠载  {state['underruns']}     CRC 错误  {state['crc_errors']}")
         for b in self.tones:
             b.setEnabled(live and not self.mute.isChecked())
-        for meter, text, db in zip(self.meters, self.readings, state["levels"]):
-            meter.level = db if live else -96
-            meter.update()
-            text.setText(f"{db:.1f}" if live and db > -96 else "—")
+        self.sync_input(state)
         ready = not self.decoder.audio and state["duration"] > 0
         self.play.setEnabled(live and ready)
         self.stop.setEnabled(live)

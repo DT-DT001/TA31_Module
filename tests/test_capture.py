@@ -76,7 +76,7 @@ class MemoryFile(io.BytesIO):
 class CaptureTests(unittest.TestCase):
     def setUp(self):
         self.ctrl = link.Link()
-        self.ctrl._state["connected"] = True
+        self.ctrl._state.update(connected=True, input_ready=True)
         # Use the actual Recording.write/close and wave writer without touching disk.
         folder = MagicMock()
         folder.expanduser.return_value.resolve.return_value = folder

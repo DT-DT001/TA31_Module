@@ -96,9 +96,9 @@ def near_voice(rng):
     return stereo / rms(stereo)[0]
 
 
-def process(tx, mics, strong):
+def process(tx, mics, strong=False, *, nlp=None):
     processor = StereoAEC("stereo", "mic1", False, False)
-    processor.strong = strong
+    processor.nlp = nlp if nlp else ("music" if strong else "voice")
     out = bytearray()
     raw = np.rint(mics).astype("<i2")
     for x, y in zip(tx.reshape(-1,HOP,2), raw.reshape(-1,HOP,2)):
@@ -118,10 +118,9 @@ def run(music=210, levels=(20, 65, 150), seed=736):
         near[section] *= level / rms(near[section])[0]
     print("48 kHz, paired +/- synthetic speech, stereo RMS in PCM counts. dB per mic.")
     print("mode    mic nearRMS musicRMS nearGain musicResid musicCut SNRin SNRout SNRgain")
-    for strong in (False, True):
-        plus = process(tx, far+near, strong)
-        minus = process(tx, far-near, strong)
-        mode = "strong" if strong else "normal"
+    for mode in ("voice", "balanced", "music"):
+        plus = process(tx, far+near, nlp=mode)
+        minus = process(tx, far-near, nlp=mode)
         for k in regions:
             speech, echo = near[k], far[k]
             response = (plus[k]-minus[k])*.5
@@ -132,7 +131,7 @@ def run(music=210, levels=(20, 65, 150), seed=736):
             before = db(rms(speech)/rms(echo))
             after = db(gain*rms(speech)/error)
             for c in (0, 1):
-                print(f"{mode:6s} {c+1:4d} {rms(speech)[c]:7.1f} {rms(echo)[c]:8.1f}"
+                print(f"{mode:8s} {c+1:4d} {rms(speech)[c]:7.1f} {rms(echo)[c]:8.1f}"
                       f" {db(gain)[c]:8.2f} {rms(common)[c]:10.2f} {db(rms(echo)/rms(common))[c]:8.2f}"
                       f" {before[c]:5.1f} {after[c]:6.1f} {(after-before)[c]:7.2f}")
         for a,b in ((.5,1.5),(5.4,6)):

@@ -100,6 +100,9 @@ class Recorder(QWidget):
         self.active = self.stopping = False
         self.last_mode = None
         self.last_aec = False
+        self.headset = False
+        self.board_choice = None
+        self.last_signal = None
         self.saved_pair = None
         self.reading_pair = False
         self.pair_ready.connect(self.finish_pair)
@@ -133,7 +136,7 @@ class Recorder(QWidget):
             QPushButton(name, checkable=True, checked=default, objectName="process")
             for name, default in (("回声消除 AEC", True), ("降噪", True), ("自动增益", False), ("另存原声", True))
         ]
-        self.switches[0].setToolTip("仅消除与播放参考相关的回声。48 kHz 模式对两个麦克风分别处理。")
+        self.switches[0].setToolTip("仅消除与播放参考相关的回声。48 kHz 模式对两路输入分别处理。")
         self.switches[-1].setToolTip("另存相同采样率和通道数的未处理 WAV，便于回放对比。")
         self.raw_note = QLabel("三路原始 WAV，回声消除、降噪和自动增益均关闭。", objectName="secondary")
         line(*self.switches, self.raw_note)
@@ -144,16 +147,20 @@ class Recorder(QWidget):
         self.fixed_ref = QLabel("左右独立 · 电脑", objectName="connected")
         self.fixed_ref.setToolTip(self.reference.toolTip())
         self.warning = caption()
-        self.strong = QPushButton("加强音乐抑制", checkable=True, checked=False, objectName="process")
-        self.strong.setToolTip("左右独立参考下进一步抑制音乐和余响。若同时说话时人声被削弱，可关闭再录。")
+        self.nlp_label = QLabel("残余抑制")
+        self.nlp = combo([("voice", "人声优先"), ("balanced", "均衡"), ("music", "强抑制")])
+        self.nlp.setToolTip("全双工 AEC 先跟踪延时并减去预测回声，再处理残余音乐。"
+                            "建议从人声优先开始，强抑制可能同时削弱轻声说话。")
+        self.nlp.setCurrentIndex(max(0, self.nlp.findData(self.settings.value("aecNlp", "voice"))))
+        self.nlp.currentIndexChanged.connect(lambda: self.settings.setValue("aecNlp", self.nlp.currentData()))
         self.record_gain = combo([(0, "0 dB"), *[(db, f"+{db} dB") for db in (12, 18, 24, 30, 36)]])
-        self.record_gain.setToolTip("只放大写入主 WAV 的处理后信号，带峰值限幅。原声副本不变。"
+        self.record_gain.setToolTip("板载与耳麦分别记忆上次增益。只放大主 WAV，带峰值限幅。原声副本不变。"
                                     "自动增益开启或录制原始通道时，固定录音增益为 0 dB。")
-        self.preferred_db = 24
+        self.preferred_db = self.saved_gain()
         self.record_gain.currentIndexChanged.connect(self.remember_gain)
         self.switches[0].toggled.connect(self.update_gain)
         self.switches[2].toggled.connect(self.update_gain)
-        line(self.ref_label, self.reference, self.fixed_ref, self.strong, None, "录音增益", self.record_gain)
+        line(self.ref_label, self.reference, self.fixed_ref, self.nlp_label, self.nlp, None, "录音增益", self.record_gain)
         line(self.warning)
         self.readings = [QLabel(), QLabel()]
         for reading, color in zip(self.readings, Levels.colors):
@@ -185,6 +192,27 @@ class Recorder(QWidget):
         self.mode.currentIndexChanged.connect(self.show_mode)
         self.show_mode()
 
+    def sync_input(self, state):
+        # The board acknowledges the physical source separately from the
+        # player's output selection. Change defaults only on a route edge.
+        headset = bool(state.get("headset", False))
+        if self.headset == headset:
+            return
+        self.headset = headset
+        self.preferred_db = self.saved_gain()
+        if headset:
+            self.board_choice = (self.mode.currentData(), self.mic.currentData())
+            mode, mic = "voice", "mic2"
+        else:
+            mode, mic = self.board_choice
+        self.mic.setItemText(self.mic.findData("mic2"), "耳麦 MIC 4" if headset else "MIC 2")
+        self.mic.setItemText(self.mic.findData("mix"), "MIC 1 与耳麦平均" if headset else "双麦平均")
+        self.mode.setItemText(self.mode.findData("stereo"),
+                              "双路立体声 · 48 kHz" if headset else "双麦立体声 · 48 kHz")
+        self.mic.setCurrentIndex(self.mic.findData(mic))
+        self.mode.setCurrentIndex(self.mode.findData(mode))
+        self.show_mode()
+
     def show_mode(self):
         mode = self.mode.currentData()
         voice = mode == "voice"
@@ -194,7 +222,8 @@ class Recorder(QWidget):
         for control in (self.switches[0], self.switches[3], self.ref_label):
             control.setVisible(not triple)
         self.source.setVisible(not voice)
-        self.source.setText("MIC 1 / MIC 2 / 右回采" if triple else "MIC 1 / MIC 2")
+        second = "耳麦 MIC 4" if self.headset else "MIC 2"
+        self.source.setText(f"MIC 1 / {second}" + (" / 右回采" if triple else ""))
         self.raw_note.setVisible(triple)
         self.reference.setVisible(voice)
         self.fixed_ref.setVisible(mode == "stereo")
@@ -205,14 +234,29 @@ class Recorder(QWidget):
         return ((mode == "voice" and not self.switches[2].isChecked()) or
                 (mode == "stereo" and self.switches[0].isChecked()))
 
+    def gain_key(self):
+        return "headsetRecordDb" if self.headset else "boardRecordDb"
+
+    def saved_gain(self):
+        default = 24 if self.headset else 36
+        try:
+            db = int(self.settings.value(self.gain_key(), default))
+        except (TypeError, ValueError):
+            return default
+        return db if self.record_gain.findData(db) >= 0 else default
+
     def remember_gain(self):
         if self.gain_allowed():
             self.preferred_db = self.record_gain.currentData()
+            self.settings.setValue(self.gain_key(), self.preferred_db)
 
     def update_gain(self):
         allowed = self.gain_allowed()
         self.record_gain.setEnabled(allowed and not self.active)
+        # A mode that temporarily bypasses the fixed gain must not save 0 dB.
+        prior = self.record_gain.blockSignals(True)
         self.record_gain.setCurrentIndex(self.record_gain.findData(self.preferred_db if allowed else 0))
+        self.record_gain.blockSignals(prior)
 
     def pick(self):
         folder = QFileDialog.getExistingDirectory(self, "选择 WAV 保存目录", self.folder)
@@ -284,35 +328,51 @@ class Recorder(QWidget):
         if self.active:
             self.stop()
             return
+        if not self.link.snapshot().get("input_ready", True):
+            return
         if not self.folder and not self.pick():
             return
+        # The modal directory picker can span a disconnect or route change.
+        state = self.link.snapshot()
+        if not state["connected"] or not state.get("input_ready", True):
+            return
+        self.sync_input(state)
         mode = self.mode.currentData()
         options = self.options()
-        strong = options[0] and options[-1] == "lr" and self.strong.isChecked()
+        nlp = self.nlp.currentData() if options[0] and options[-1] == "lr" else None
         record_db = self.record_gain.currentData() if self.gain_allowed() else 0
         try:
             self.link.start_record(self.folder, mode, self.mic.currentData(), *options,
-                                   strong=strong, record_db=record_db)
+                                   nlp=nlp, record_db=record_db)
         except (OSError, ValueError, RuntimeError) as exc:
             QMessageBox.warning(self, "无法开始录音", str(exc))
             return
         self.last_mode = mode
+        self.last_signal = self.signal_label()
         self.saved_pair = None
         self.last_aec = options[0]
-        self.settings.setValue("recordMode", mode)
+        if not self.headset:
+            self.settings.setValue("recordMode", mode)
         self.trace.points.clear()
         self.trace.update()
         self.action.setEnabled(False)
 
+    def signal_label(self):
+        if self.mode.currentData() != "voice":
+            return "双路较高值" if self.headset else "双麦较高值"
+        return self.mic.currentText() if self.headset else "录音"
+
     def aec_note(self, rec, aec, reference, muted, headphones, bias_off):
-        if bias_off:
+        if bias_off and not self.headset:
             return "双麦偏置已关，麦克风可能没有信号。", True
+        if bias_off and (self.mode.currentData() != "voice" or self.mic.currentData() != "mic2"):
+            return "板载偏置已关，MIC 1 可能无声。耳麦 MIC 4 独立供电。", True
         if not aec:
             return "AEC 已关闭", False
         if muted:
             return "AEC 已选，输出已静音，无法测试扬声器回声。", True
         if headphones:
-            return "耳机模式下右功放关闭，无扬声器参考。", True
+            return "耳机输出时没有扬声器参考。录音仍可继续，测试 AEC 请切换到扬声器。", True
         if not rec["active"]:
             return "AEC 已选，录音时请同步播放音乐。", False
         if rec["ref_level"] <= -96 or "等待" in rec.get("aec_state", ""):
@@ -323,8 +383,11 @@ class Recorder(QWidget):
     def sync(self, state, selected, muted, headphones, bias_off):
         rec = state["rec"]
         active = self.active = rec["active"]
+        ready = state.get("input_ready", True)
         if not active:
             self.stopping = False
+            if ready or not state["connected"]:
+                self.sync_input(state)
         mode = self.mode.currentData()
         voice = mode == "voice"
         triple = mode == "triple"
@@ -332,7 +395,7 @@ class Recorder(QWidget):
         live = state["connected"]
         self.elapsed.setVisible(active or selected)
         self.action.setVisible(active or selected)
-        self.action.setEnabled(live and not self.stopping and not self.reading_pair)
+        self.action.setEnabled(not self.stopping and (active or (live and ready and not self.reading_pair)))
         self.action.setText("正在保存…" if self.stopping else "■  停止录音" if active else "●  开始录音")
         m, s = divmod(int(rec["seconds"]), 60)
         self.elapsed.setText(f"{'录音中  ' if active else ''}{m:02}:{s:02}")
@@ -345,23 +408,46 @@ class Recorder(QWidget):
             control.setEnabled(not active)
         self.record_gain.setEnabled(not active and self.gain_allowed())
         self.reference.setEnabled(not active and aec)
-        self.strong.setVisible(not triple and reference == "lr")
-        self.strong.setEnabled(not active and aec)
+        self.nlp.setVisible(not triple and reference == "lr")
+        self.nlp_label.setVisible(not triple and reference == "lr")
+        self.nlp.setEnabled(not active and aec)
         self.switches[3].setEnabled(not active and (voice or aec))
         note, alert = self.aec_note(rec, aec, reference, muted, headphones, bias_off)
-        if triple and not bias_off:
+        if live and not ready and not active:
+            note, alert = "正在切换录音输入，信号稳定后即可开始。", False
+        elif triple and not bias_off:
             note = "右功放已关闭，无回采参考。" if muted or headphones else "扬声器播放时才有右功放回采。"
+            alert = False
         text_with_tip(self.warning, note)
         update_color(self.warning, alert)
 
         # A control change after stopping should not relabel the previous take.
         displayed_voice = self.last_mode == "voice" if rec["seconds"] else voice
-        signal = "录音" if displayed_voice else "双麦较高值"
+        signal = self.last_signal if rec["seconds"] and self.last_signal else self.signal_label()
         using_aec = self.last_aec if rec["seconds"] else aec
         ref = "参考" if using_aec or displayed_voice else "右回采"
-        for label, name, key in zip(self.readings, (signal, ref), ("level", "ref_level")):
-            value = f"{rec[key]:.1f}" if rec["seconds"] else "—"
-            label.setText(f"● {name}  {value} dBFS")
+        if self.saved_pair:
+            for label, key, name in zip(self.readings, ("main_peak", "raw_peak"), ("主 WAV", "原声")):
+                peak = self.saved_pair[key]
+                value = f"{20 * log10(peak / 32768):.1f} dBFS" if peak else "静音"
+                label.setText(f"● {name}峰值  {value}")
+                label.setToolTip("所选历史文件的最高采样峰值。")
+        elif not active and rec["seconds"]:
+            # The last 10 ms often contain silence. Show the whole saved track.
+            name = "耳麦" if "耳麦" in signal else "主 WAV"
+            peak = rec["main_peak"]
+            rms_text = f"{rec['file_level']:.1f} dBFS" if peak else "静音"
+            peak_text = f"{20 * log10(peak / 32768):.1f} dBFS" if peak else "—"
+            self.readings[0].setText(f"● {name} 整段 RMS  {rms_text}")
+            self.readings[1].setText(f"● 峰值  {peak_text}" + ("  接近满幅" if peak >= 32500 else ""))
+            self.readings[0].setToolTip("主 WAV 所有声道的整段平均功率，包含静音段。三路诊断包含右回采。")
+            self.readings[1].setToolTip("主 WAV 所有声道的最高采样峰值。接近 0 dBFS 时请降低增益。")
+        else:
+            for label, name, key in zip(self.readings, (signal, ref), ("level", "ref_level")):
+                value = f"{rec[key]:.1f}" if rec["seconds"] else "—"
+                label.setText(f"● {name}  {value} dBFS")
+            self.readings[0].setToolTip("录音时显示当前 10 毫秒的麦克风电平。")
+            self.readings[1].setToolTip("当前播放参考或右功放回采电平。")
         self.lost.setText(f"丢包  {rec['lost']}")
         update_color(self.lost, bool(rec["lost"]))
         text_with_tip(self.location, self.folder or "首次录音时选择保存目录")

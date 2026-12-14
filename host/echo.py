@@ -2,17 +2,83 @@
 
 Each 10 ms capture carries the exact TX spans from the same TDM task. This
 avoids estimating the sound card timeline from the Windows serial clock.
+Like the full-duplex flow documented by Espressif, use a linear stage
+followed by optional nonlinear residual suppression. This implementation
+is local NumPy code, using 48 kHz stereo references, not an ESP-SR binding.
 """
 import numpy as np
 
 HOP = 480
 BINS = HOP + 1
-# The six 5 ms DMA descriptors lead the measured acoustic path by ~31 ms.
-# Leave ~2.5 ms in partition zero before the measured direct path.
-DELAY = 1392
-ACOUSTIC = 1512
+# The TDM task submits six 5 ms DMA buffers in advance. Start with the
+# measured offset; a DMA block slip must not leave an echo before tap zero.
+DEFAULT_LAG = 1512
+LEAD = 120
+WINDOW = 8 * HOP
+MIN_LAG, MAX_LAG = 480, 2880
+
+
+class DelayTracker:
+    """Measure coarse acoustic delay with regularized GCC-PHAT, every 80 ms."""
+
+    def __init__(self, channels):
+        self.refs = np.zeros((2, 2*WINDOW))
+        self.mics = np.zeros((channels, WINDOW))
+        self.lag = DEFAULT_LAG
+        self.candidate = None
+        self.blocks = 0
+        self.measured = False
+
+    def push(self, mic, ref):
+        self.refs[:, :-HOP] = self.refs[:, HOP:]
+        self.refs[:, -HOP:] = ref
+        self.mics[:, :-HOP] = self.mics[:, HOP:]
+        self.mics[:, -HOP:] = mic
+        self.blocks += 1
+        if self.blocks % (WINDOW // HOP):
+            return False
+        if np.max(np.abs(self.refs)) <= 3:
+            self.candidate = None
+            return False
+        # The mic window starts WINDOW samples after the reference window.
+        # Accumulate energy across paths, not signed samples (anti-phase stereo).
+        x = np.fft.rfft(self.refs)
+        y = np.fft.rfft(self.mics, n=2*WINDOW)
+        cross = x[None, :] * y[:, None].conj()
+        magnitude = np.abs(cross)
+        norm = magnitude + .035 * magnitude.mean(axis=-1, keepdims=True) + 1.e4
+        corr = np.fft.irfft(cross / norm)
+        profile = np.sum(corr[:, :, WINDOW-MAX_LAG:WINDOW-MIN_LAG+1]**2, axis=(0, 1))
+        index = int(np.argmax(profile))
+        lag = MAX_LAG - index
+        # Reject ambiguous tones and a single coincidental near-end peak.
+        if profile[index] < 36 * profile.mean() + 1.e-4:
+            self.candidate = None
+            return False
+        if self.candidate is None or abs(self.candidate - lag) > 24:
+            self.candidate = lag
+            return False
+        estimate = (lag + self.candidate) // 2
+        self.candidate = None
+        self.measured = True
+        # Small drifts fit in the direct-path window and don't warrant
+        # discarding a converged filter or resetting the foreground model.
+        if abs(estimate - self.lag) <= 48:
+            return False
+        self.lag = estimate
+        return True
+
+    def aligned(self, lead=0):
+        end = self.refs.shape[1] - self.lag + lead
+        return self.refs[:, end-2*HOP:end]
+
+
 ANALYSIS = np.hanning(2*HOP)
-WEIGHTS = np.array([1., .34, .18, .1, .075, .06, .04, .03])[:, None, None]
+# Concentrate adaptation around the measured direct path. Still allow
+# learning throughout the causal 80 ms of the room impulse response.
+ROOM = np.array([1., .34, .18, .1, .075, .06, .04, .03])[:, None, None]
+WEIGHTS = ROOM ** 1.75
+DIRECT = .12 + .88 * np.exp(-((np.arange(HOP) - LEAD - 8) / 36.)**2)
 PARTS = len(WEIGHTS)
 _TAPS = np.sinc(np.arange(-48, 49) * .29) * np.blackman(97)
 _TAPS /= _TAPS.sum()
@@ -33,19 +99,45 @@ def _smooth(a):
             2*b[:, 3:-1] + b[:, 4:]) / 9
 
 
+# Slope and maximum cut for coherent residuals, assumed leakage power
+# relative to the predicted echo, and maximum secondary suppression.
+NLP = {
+    "voice": (.55, .44, .003, .50),
+    "balanced": (.39, .68, .008, .78),
+    "music": (.27, .85, .022, .94),
+}
+
+
 class StereoAEC:
     def __init__(self, mode, mic, ns, agc):
         self.voice = mode == "voice"
-        self.strong = False
+        self.nlp = "voice"
         self.output_gain = None
         self.mic = mic
         self.channels = 1 if self.voice else 2
         self.ns, self.agc = self.voice and ns, self.voice and agc
         self.reset()
 
+    @property
+    def strong(self):
+        return self.nlp == "music"
+
+    @strong.setter
+    def strong(self, value):
+        # Older console scripts only distinguish normal and music mode.
+        self.nlp = "music" if value else "voice"
+
     def reset(self):
         n = self.channels
-        self.delay = np.zeros((2, ACOUSTIC + 2*HOP))
+        self.tracker = DelayTracker(n)
+        self.noise = None
+        self.history = np.zeros((2, len(_TAPS)-1))
+        self.agc_gain = 1.
+        self._reset_path()
+
+    def _reset_path(self):
+        # Retain the voice decimator and noise profile during realignment.
+        n = self.channels
         self.last_error = np.zeros((n, HOP))
         self.last_echo = np.zeros((n, HOP))
         self.x = np.zeros((PARTS, 2, BINS), complex)
@@ -56,9 +148,6 @@ class StereoAEC:
         self.gain = np.ones((n, BINS))
         self.confidence = np.zeros(n)
         self._clear_spectra()
-        self.noise = None
-        self.history = np.zeros((2, len(_TAPS)-1))
-        self.agc_gain = 1.
         self.near_frames = 0
         self.tail = self.frames = self.interval = 0
 
@@ -76,12 +165,12 @@ class StereoAEC:
     def _linear(self, mic, ref):
         # Constrained, partitioned frequency-domain NLMS. Both speakers
         # contribute to the denominator even on dual-mono program material.
-        self.delay[:, :-HOP] = self.delay[:, HOP:]
-        self.delay[:, -HOP:] = ref
+        if self.tracker.push(mic, ref):
+            self._reset_path()
         self.x[1:] = self.x[:-1]
-        self.x[0] = np.fft.rfft(self.delay[:, -DELAY-2*HOP:-DELAY])
+        self.x[0] = np.fft.rfft(self.tracker.aligned(LEAD))
         if np.max(np.abs(ref)) > 3:
-            self.tail = PARTS + 5
+            self.tail = PARTS + MAX_LAG // HOP + 1
         elif self.tail:
             self.tail -= 1
             if not self.tail:
@@ -138,13 +227,20 @@ class StereoAEC:
         clean = mic - echo
         self.confidence += .25 * (coherence - self.confidence)
 
-        energy = (WEIGHTS * np.abs(self.x)**2).sum(axis=(0, 1))
-        self.power = np.maximum(.87*self.power, energy)
-        load = 30000. + .012 * self.power.mean()
+        # A diffuse broadband reference can resolve the longer room path.
+        # Concentrate the update on direct taps for highly coloured music.
+        spectrum = np.abs(self.x)**2
+        recent = spectrum[0].sum(axis=0)
+        spread = recent.mean()**2 / (np.mean(recent**2) + 1)
+        diffuse = np.clip((spread - .12) * 3, 0, 1)
+        weights = WEIGHTS + diffuse * (ROOM - WEIGHTS)
+        energy = (weights * spectrum).sum(axis=(0, 1))
+        self.power = np.maximum(.91*self.power, energy)
+        load = 30000. + .025 * self.power.mean()
         # Never freeze solely because the old model diverged. A near-end
         # onset in a previously converged path slows learning temporarily.
         talking = (self.confidence > .30) & (old > 1.4*predicted) & (coherence < .35)
-        rate = np.where(talking, .035, .74)
+        rate = np.where(talking, .035, 1.2 - .38*diffuse)
         rate *= np.minimum(1., np.sqrt(1.3*signal/candidate))
         rate *= min(1., energy.mean() / 2.e6)
         err = np.fft.rfft(np.pad(error, ((0, 0), (HOP, 0))))
@@ -156,19 +252,21 @@ class StereoAEC:
             predicted_fft = np.fft.rfft(np.pad(estimate, ((0, 0), (HOP, 0))))
             budget = np.abs(predicted_fft)**2 + .000025*self.power + 30000
             reliability = np.clip(budget / (np.abs(err)**2 + 1), .025, 1.)
-            step *= np.sqrt(reliability)
-        delta = (WEIGHTS*self.x.conj())[None, ...] * step[:, None, None, :]
-        self.learner += delta
-        impulse = np.fft.irfft(self.learner)
-        impulse[:, :, :, HOP:] = 0
-        self.learner = np.fft.rfft(impulse)
+            step *= reliability
+        delta = (weights*self.x.conj())[None, ...] * step[:, None, None, :]
+        # Apply the time-domain prior to the update only. Repeatedly tapering
+        # the learned filters would erase quieter reflections during double-talk.
+        update = np.fft.irfft(delta)
+        update[..., HOP:] = 0
+        update[:, 0, :, :HOP] *= DIRECT + diffuse*(1-DIRECT)
+        self.learner += np.fft.rfft(update)
         self.frames += 1
         return clean, echo
 
-    def _music_mask(self, clean, echo):
+    def _music_mask(self, clean, echo, signal):
         # Use the residual AFTER linear cancellation. A good prediction of
         # the original mic is not evidence of music left in the residual.
-        x = np.fft.rfft(self.delay[:, :2*HOP] * ANALYSIS)
+        x = np.fft.rfft(self.tracker.aligned() * ANALYSIS)
         e = np.fft.rfft(np.concatenate((self.last_error, clean), axis=1) * ANALYSIS)
         xx, ee = np.abs(x)**2, np.abs(e)**2
         # A short loud note can dominate an exponentially weighted average.
@@ -191,8 +289,8 @@ class StereoAEC:
         related = _smooth(match.max(axis=1)) * np.clip(2.5*onset, 0, 1)
         # Same gain on both channels prevents the stereo image wandering.
         aligned = np.mean(related, axis=0, keepdims=True)
-        cut = np.clip((aligned-.04)/(.27 if self.strong else .55), 0, 1)
-        weight = 1 - (.85 if self.strong else .44) * cut
+        slope, limit, leakage_power, depth = NLP[self.nlp]
+        cut = np.clip((aligned-.04)/slope, 0, 1)
         self.voiced = np.clip(1 - (related*ee).sum(axis=1) / (ee.sum(axis=1)+1), 0, 1)
 
         # Check whether the acoustic echo path has been observed in
@@ -206,10 +304,19 @@ class StereoAEC:
         leakage = np.abs(prediction)**2 / (ee + 2600.)
         residual = np.clip(leakage*1.5, 0, 1) * np.clip(known*5., 0, 1)
         bound = np.mean(residual, axis=0, keepdims=True)
-        # With no corroborating residual correlation, cap this secondary
-        # correction at four percent in the speech-preserving mode.
-        depth = .28 if self.strong else .04 + .16*np.clip(aligned*10, 0, 1)
-        weight = np.minimum(weight, 1 - depth*bound)
+        # Compare the instantaneous residual against the predicted echo
+        # in the bins which are actually going to be filtered.
+        y = np.fft.rfft(np.concatenate((echo, echo[:, ::-1]), axis=1))
+        ratio = _smooth(np.abs(y)**2) / (_smooth(np.abs(signal)**2) + 1800.)
+        # Pool the two channels before applying the same gain to both. An
+        # independent voice onset reduces this ratio, relaxing BOTH cuts.
+        leak = np.mean(ratio, axis=0, keepdims=True)
+        confidence = np.clip((self.confidence.mean()-.25)*2.5, 0, 1)
+        direct = np.clip((leakage_power * leak)**.7, 0, 1)
+        evidence = .4 + .6*np.clip(4*aligned, 0, 1)
+        coherent = limit * cut * (.6 + .4*direct)
+        nonlinear = depth * confidence * direct * evidence * bound
+        weight = 1 - np.maximum(coherent, nonlinear)
         alpha = .072
         self.echo_power += alpha*(np.abs(original)**2-self.echo_power)
         self.echo_cross += alpha*(original[:,None]*x.conj()-self.echo_cross)
@@ -224,8 +331,8 @@ class StereoAEC:
         if not self.tail and not self.ns:
             return clean
         # Symmetric extension, no shift relative to the original recording.
-        weight = self._music_mask(clean, echo) if self.tail else np.ones_like(self.gain)
         signal = np.fft.rfft(np.concatenate((clean, clean[:, ::-1]), axis=1))
+        weight = self._music_mask(clean, echo, signal) if self.tail else np.ones_like(self.gain)
         if self.ns:
             residual = _smooth(np.abs(signal)**2)
             if self.noise is None:
@@ -283,4 +390,7 @@ class StereoAEC:
             status = "已同步，相关回声较弱"
         else:
             status = "双路消回声中"
+        if self.tail:
+            source = "跟踪" if self.tracker.measured else "初始"
+            status += f" · {source}延时 {self.tracker.lag/48:.1f} ms"
         return result, original, status

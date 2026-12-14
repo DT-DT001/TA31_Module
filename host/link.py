@@ -22,7 +22,7 @@ WINDOW = 49152
 MIC_HEADER = struct.Struct("<4sHBBIIh")
 MIC_SIZES = {1: 640, 2: 1920, 3: 960, 4: 1932}
 REORDER = 14  # 140 ms, shorter than the board's 240 ms retransmit cache
-REGISTERS = (0x00, 0x04, 0x07, 0x09, 0x0B, 0x19, 0x26, 0x2A, 0x2E,
+REGISTERS = (0x00, 0x04, 0x07, 0x08, 0x09, 0x0B, 0x19, 0x26, 0x28, 0x2A, 0x2E,
              0x30, 0x34, 0x3C, 0x60, 0x61, 0x78, 0x81, 0x85, 0x86, 0x87)
 
 
@@ -186,9 +186,11 @@ class Link:
         self._rec_id = 0
         self._history = PlaybackHistory()
         self._last_take = idle_snapshot()
+        self._route_pending = False
         self._state = dict(connected=False, status="未连接", playing=False,
                            levels=[-96.0] * 3, underruns=0, crc_errors=0, config_ok=False,
-                           irq=0, registers={}, sample_time=0.0)
+                           irq=0, registers={}, sample_time=0.0,
+                           headset_supported=False, headset=False, input_ready=False)
         self.set_config("spk", -36, False, 24, 24, False, [0] * 10)
 
     def snapshot(self):
@@ -197,17 +199,19 @@ class Link:
             return dict(self._state, position=self._cursor / BPS, duration=len(self._song) / BPS, rec=rec)
 
     def start_record(self, folder, mode="voice", mic="mic1", aec=True, ns=True,
-                     agc=False, compare=True, ref="lr", strong=False, record_db=0):
+                     agc=False, compare=True, ref="lr", strong=False, record_db=0, nlp=None):
         with self._lock:
             if not self._state["connected"] or self._quit.is_set():
                 raise RuntimeError("请先连接开发板")
             if self._rec:
                 raise RuntimeError("当前录音尚未结束")
+            if not self._state["input_ready"]:
+                raise RuntimeError("输入还未就绪，请等待麦克风切换完成")
             if mode == "stereo":
                 ref, ns, agc = "lr", False, False
             flags = int(aec) | int(ns) << 1 | int(agc) << 2 | int(ref == "mix") << 3
             self._rec = Recording(folder, mode, mic, aec, ns, agc, compare, ref,
-                                  strong=strong, record_db=record_db)
+                                  strong=strong, record_db=record_db, headset=self._state["headset"], nlp=nlp)
             self._rec_id = secrets.randbelow(0xFFFFFFFF) + 1
             if aec and ref == "lr" and mode in ("voice", "stereo"):
                 self._rec_args = bytes((4, 0, 0))
@@ -286,13 +290,24 @@ class Link:
             with self._lock:
                 self._state["registers"] = {**self._state["registers"], reg: value}
 
-    def set_config(self, output, volume, mute, gain1, gain2, eq_on, bands, bias=2):
+    def set_config(self, output, volume, mute, gain1, gain2, eq_on, bands, bias=2, *, headset=False):
         if (output not in ("spk", "hp") or not -60 <= volume <= -6 or
                 not (0 <= gain1 <= 30 and 0 <= gain2 <= 30) or
                 len(bands) != 10 or any(abs(b) > 9 for b in bands) or not 0 <= bias <= 4):
             raise ValueError("参数超出 AC101B 调试范围")
         cfg = struct.pack("<17b", output == "hp", volume, mute, gain1, gain2, eq_on, *bands, bias)
         with self._lock:
+            if headset and not self._state["headset_supported"]:
+                raise ValueError("当前固件不支持耳麦 MIC 4，请更新 ESP32-P4 固件")
+            if headset:
+                # 16/17 bytes always mean onboard. A legacy P4 ignores 18 bytes.
+                cfg += b"\x01"
+            if len(cfg) != len(getattr(self, "_config", cfg)):
+                if self._rec:
+                    raise RuntimeError("请先停止录音，再切换第二路输入")
+                self._state.update(input_ready=False, registers={})
+            if getattr(self, "_config", None) != cfg:
+                self._state["config_ok"] = False
             self._config = cfg
 
     def _change(self, playing=False, tone=b""):
@@ -343,7 +358,10 @@ class Link:
             return
         self._quit.clear()
         with self._lock:
+            self._config = self._config[:17]
+            self._route_pending = False
             self._state.update(connected=False, status=f"正在连接 {port}…", config_ok=False,
+                               headset_supported=False, headset=False, input_ready=False,
                                registers={}, sample_time=0.0)
         self._worker = threading.Thread(target=self._run, args=(port,), daemon=True)
         self._worker.start()
@@ -366,6 +384,13 @@ class Link:
                         if self._rec_id:
                             device.write(packet("M", offset=self._rec_id, data=bytes(3)))
                         device.write(packet("S"))
+                        # Leave ADC2 on the board mic and turn HBIAS off on normal disconnect.
+                        if self._state["headset_supported"] and (
+                                self._state["headset"] or self._route_pending or len(self._config) == 18):
+                            safe = bytearray(self._config[:17])
+                            safe[2] = 1
+                            device.write(packet("C", data=safe))
+                            device.flush()
         except (OSError, ValueError, RuntimeError) as exc:
             msg = str(exc)
         finally:
@@ -373,7 +398,9 @@ class Link:
                 self._finish("连接中断，已结束录音")
                 self._rec_id = 0
                 self._change()
+                self._config = self._config[:17]
                 self._state.update(connected=False, status=msg, levels=[-96.0] * 3,
+                                   headset_supported=False, headset=False, input_ready=False,
                                    config_ok=False, registers={}, sample_time=0.0)
 
     def _transfer(self, device, port):
@@ -386,12 +413,17 @@ class Link:
         config_id = tag = None
         cfg_time = reset_time = data_time = end_time = 0
         capture_id = keepalive = 0
+        settle_until = config_started = 0
+        supported = False
         while not self._quit.is_set():
             buf.extend(device.read(min(device.in_waiting, 8192) or 1))
             now = time.monotonic()
             for line in messages(buf):
                 if isinstance(line, tuple):
                     self._capture(*line)
+                    continue
+                if line == b"CAP MIC4":
+                    supported = True
                     continue
                 if line.startswith(b"REG "):
                     self._register_reply(line)
@@ -404,6 +436,7 @@ class Link:
                 if report is None:
                     # No bytes are sent before the firmware has identified itself.
                     device.write(packet("B", data=b"\x00"))
+                    device.write(packet("H"))
                     config_id, tag = r.config, r.tag
                     crc_base = r.crc_errors
                 report = r
@@ -424,6 +457,18 @@ class Link:
                     sent = accepted = 0
                     reset_time = end_time = 0
                 ready = cfg == sent_cfg and r.config == config_id
+                self._state["headset_supported"] = supported
+                if ready:
+                    route = len(cfg) == 18
+                    if self._route_pending:
+                        self._route_pending = False
+                        # Start the settle timer at the ACK, not when the user clicked.
+                        settle_until = now + .45
+                        self._state.update(headset=route, input_ready=False, registers={})
+                    if deadline - 1.5 >= settle_until:
+                        self._state["input_ready"] = True
+                elif cfg == sent_cfg and now - config_started > 2:
+                    raise RuntimeError("配置超时，请检查串口和 ESP32-P4 固件版本")
                 if self._rec and now > self._rec_timeout:
                     self._finish("未收到录音数据，请检查固件版本和串口")
                 rec_id = self._rec_id if self._rec else 0
@@ -452,6 +497,11 @@ class Link:
                     reset_time = now
             if cfg != sent_cfg and now - cfg_time > 0.05:
                 config_id = (config_id + 1) & 0xFFFFFFFF
+                config_started = now
+                # Track what reached the wire even if the UI changes its mind
+                # before the P4 acknowledges the previous route.
+                if len(cfg) != (len(sent_cfg) if sent_cfg else 17):
+                    self._route_pending = True
                 sent_cfg = cfg
                 device.write(packet("C", tag, config_id, cfg))
                 cfg_time = now

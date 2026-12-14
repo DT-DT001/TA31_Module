@@ -61,6 +61,25 @@ class VoiceLevelTests(unittest.TestCase):
         np.testing.assert_allclose(limited[1], -.25*limited[0])
         self.assertTrue(np.isfinite(limited).all())
 
+    def test_summary_uses_actual_file_including_gaps_and_quiet_end(self):
+        with tempfile.TemporaryDirectory() as folder:
+            rec = Recording(folder, "stereo", "mic1", True, False, False,
+                            True, "lr", record_db=36)
+            data = np.tile(np.array([350, -370], dtype="<i2"), (480, 1))
+            try:
+                rec.write(0, data.tobytes(), -96., bytes(1920))
+                rec.write(2, bytes(1920), -96., bytes(1920))
+            finally:
+                rec.close()
+            state = rec.snapshot()
+            self.assertEqual(state["level"], -96.)
+            self.assertEqual(state["lost"], 1)
+            with wave.open(state["path"]) as wav:
+                track = np.frombuffer(wav.readframes(1440), dtype="<i2").astype(float)
+            self.assertAlmostEqual(state["file_level"], 10*np.log10(np.mean(track**2)/32768**2))
+            self.assertEqual(state["main_peak"], max(abs(track)))
+            self.assertEqual(state["raw_peak"], 370)
+
     def test_gain_exclusions(self):
         for mode, aec, agc in (("voice", True, True), ("stereo", False, False),
                                ("triple", False, False)):

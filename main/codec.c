@@ -22,7 +22,7 @@ enum {
 static i2c_master_bus_handle_t bus;
 static i2c_master_dev_handle_t dev;
 static uint8_t address;
-static bool ready, hp_active, loopback;
+static bool ready, hp_active, loopback, headset_active;
 static uint8_t volume, pga[2];
 static bool eq_active;
 static int8_t eq_gain[10];
@@ -177,6 +177,7 @@ esp_err_t codec_init(void)
 
     static const uint8_t setup[][2] = {
         {0x07, 0xb0},                 // MBIAS 2.09 V feeds U1 and U2
+        {0x08, 0x10},                 // HBIAS off until MIC4 is explicitly selected
         {0x78, 0x01},                 // jack sensing only, no automatic routing
         {0x31, 0x05},                 // falling edge drives, rising edge samples
         {0x32, 0x10}, {0x33, 0x3f},   // frame sync high for 1 of 64 BCLK cycles
@@ -206,7 +207,7 @@ esp_err_t codec_init(void)
     CHECK(expect(0x60, 0x03));
     CHECK(expect(0x61, 0x8f));
     CHECK(expect(0x81, 0x07));
-    hp_active = loopback = eq_active = false;
+    hp_active = loopback = eq_active = headset_active = false;
     memset(eq_gain, 0, sizeof(eq_gain));
     volume = 0;
     pga[0] = pga[1] = 0xc0;
@@ -291,12 +292,35 @@ static esp_err_t write_band(int band, int db)
     return ESP_OK;
 }
 
+// AC101B rev. 1.0 pp. 29, 39-41, 59. MIC4 and the second board mic
+// share ADC2, its PGA and slot 1. The headphone DAC is independent.
+static esp_err_t select_adc2(bool headset)
+{
+    if (headset_active == headset) return ESP_OK;
+    CHECK(wr(0x61, 0x8d));       // gate only ADC2 digital output
+    if (headset) {
+        // Manual 2.09 V bias through R15. No button/current-sensing ADC.
+        CHECK(wr(0x08, 0x16));
+        delay_ms(25);
+        CHECK(wr(0x28, 0x81));   // ADC2 on, MIC4P/N
+    } else {
+        CHECK(wr(0x28, 0x80));   // ADC2 on, MIC2P/N
+        CHECK(wr(0x08, 0x10));
+    }
+    CHECK(expect(0x08, headset ? 0x16 : 0x10));
+    CHECK(expect(0x28, headset ? 0x81 : 0x80));
+    CHECK(wr(0x61, 0x8f));
+    CHECK(expect(0x61, 0x8f));
+    headset_active = headset;
+    return ESP_OK;
+}
+
 static esp_err_t apply_config(bool hp, uint8_t target, int gain1, int gain2,
-                              bool eq_on, const int8_t bands[10])
+                              bool eq_on, const int8_t bands[10], bool headset)
 {
     bool update_eq = eq_on != eq_active ||
                      (eq_on && memcmp(eq_gain, bands, sizeof(eq_gain)));
-    if (!target || hp != hp_active || update_eq) {
+    if (!target || hp != hp_active || update_eq || (hp && headset != headset_active)) {
         permit_pa(false);
         CHECK(set_volume(0));
     }
@@ -304,6 +328,7 @@ static esp_err_t apply_config(bool hp, uint8_t target, int gain1, int gain2,
         delay_ms(10);
         CHECK(set_output(hp));
     }
+    CHECK(select_adc2(headset));
     CHECK(set_pga(0, gain1));
     CHECK(set_pga(1, gain2));
     if (update_eq) {
@@ -334,7 +359,7 @@ static esp_err_t fail_closed(esp_err_t err)
 }
 
 esp_err_t codec_config(bool hp, int volume_db, bool mute, int gain1_db, int gain2_db,
-                       bool eq_on, const int8_t bands[10])
+                       bool eq_on, const int8_t bands[10], bool headset)
 {
     if (!ready) return ESP_ERR_INVALID_STATE;
     if (!bands || volume_db < -60 || volume_db > -6 ||
@@ -351,7 +376,7 @@ esp_err_t codec_config(bool hp, int volume_db, bool mute, int gain1_db, int gain
     int db = volume_db - (hp ? 0 : 12) - 2 * boost;
     if (db < -64) db = -64;
     uint8_t target = mute ? 0 : 0x81 + 2 * db;
-    return fail_closed(apply_config(hp, target, gain1_db, gain2_db, eq_on, bands));
+    return fail_closed(apply_config(hp, target, gain1_db, gain2_db, eq_on, bands, headset));
 }
 
 static esp_err_t select_loopback(bool enable)

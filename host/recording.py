@@ -19,7 +19,7 @@ MAX_DATA = 0xFFFFFFFF - 36  # RIFF size includes the header after the first 8 by
 
 
 def idle_snapshot():
-    return dict(active=False, seconds=0.0, level=-96.0, ref_level=-96.0,
+    return dict(active=False, seconds=0.0, level=-96.0, file_level=-96.0, ref_level=-96.0,
                 lost=0, peak=0, path="", raw_path="", error="", status="未录音",
                 aec_state="", had_reference=False, record_db=0, main_peak=0, raw_peak=0)
 
@@ -50,8 +50,7 @@ def _samples(data):
     return samples
 
 
-def _level(samples):
-    power = sum(x * x for x in samples) / len(samples)
+def _dbfs(power):
     return max(-96.0, 10 * math.log10(power / 32768**2)) if power else -96.0
 
 
@@ -77,7 +76,8 @@ class OutputGain:
 
 
 class Recording:
-    def __init__(self, folder, mode, mic, aec, ns, agc, compare, ref, *, strong=False, record_db=0):
+    def __init__(self, folder, mode, mic, aec, ns, agc, compare, ref, *,
+                 strong=False, record_db=0, headset=False, nlp=None):
         if mode not in FORMATS or mic not in ("mix", "mic1", "mic2") or ref not in ("pa", "mix", "lr"):
             raise ValueError("录音模式、麦克风或参考源无效")
         if not folder:
@@ -88,6 +88,7 @@ class Recording:
         rate, self._channels = FORMATS[mode]
         self._packet_bytes = rate // 100 * self._channels * 2
         self._next = 0
+        self._sum_squares = 0
         self._state = idle_snapshot()
         if record_db not in (0, 12, 18, 24, 30, 36):
             raise ValueError("录音增益超出范围")
@@ -101,19 +102,27 @@ class Recording:
                 from echo import StereoAEC
             except ImportError as exc:
                 raise ValueError(f"无法加载双参考回声消除组件，{exc}") from exc
+            if nlp is None:
+                nlp = "music" if strong else "voice"
+            if nlp not in ("voice", "balanced", "music"):
+                raise ValueError("未知的残余回声抑制档位")
             self._echo = StereoAEC(mode, mic, ns, agc)
-            self._echo.strong = strong
+            self._echo.nlp = nlp
             self._echo.output_gain = self._boost
 
         name = datetime.now().strftime("%Y%m%d_%H%M%S_%f_") + mode
         if self._voice:
             name += "_" + mic
+        # MIC4 uses the existing second ADC slot. Label only takes that
+        # actually include it, keeping the wire format and channel order.
+        if headset and (not self._voice or mic != "mic1"):
+            name += "_headset"
         processed = self._voice or self._echo is not None
         if processed:
             if aec:
                 name += "_aec-" + ref
-                if self._echo and strong:
-                    name += "_music"
+                if self._echo and nlp != "voice":
+                    name += "_" + nlp
             if ns:
                 name += "_ns"
             if agc:
@@ -199,11 +208,10 @@ class Recording:
                 boosted = np.rint(self._boost(frames)).astype("<i2").tobytes()
                 tracks = (_samples(boosted), tracks[1])
 
-        if self._voice:
-            level = _level(tracks[0])
-        else:
-            # The third channel is the PA reference, never a microphone.
-            level = max(_level(tracks[0][i::self._channels]) for i in (0, 1))
+        # Live RMS follows the louder microphone, never the PA reference.
+        # The final WAV reading covers every channel and includes inserted silence.
+        energies = [sum(x*x for x in tracks[0][i::self._channels]) for i in range(self._channels)]
+        level = _dbfs(max(energies[:2]) * self._channels / len(tracks[0]))
 
         silence = bytes(gap * self._packet_bytes)
         try:
@@ -215,6 +223,8 @@ class Recording:
             self.close(f"录音写入失败，{exc}")
             raise OSError(self._state["error"]) from exc
         self._next = seq + 1
+        self._sum_squares += sum(energies)
+        self._state["file_level"] = _dbfs(self._sum_squares / (self._next * len(tracks[0])))
         stored = tracks[:len(self._writers)]
         for key, pcm in zip(("main_peak", "raw_peak"), stored):
             self._state[key] = max(self._state[key], max(pcm), -min(pcm))

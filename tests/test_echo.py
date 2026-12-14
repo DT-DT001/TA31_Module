@@ -171,7 +171,7 @@ class ReferenceTests(unittest.TestCase):
 
     def test_mode_four_link_rebuilds_reference_before_recording(self):
         ctrl = Link()
-        ctrl._state["connected"] = True
+        ctrl._state.update(connected=True, input_ready=True)
         with patch("link.Recording") as writer:
             ctrl.start_record("memory", mode="voice", aec=True, ref="lr")
             self.addCleanup(ctrl.stop_record)

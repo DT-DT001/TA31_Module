@@ -12,8 +12,8 @@ import numpy as np
 # Keep the collision suffix on both tracks. Never guess a match from nearby files.
 _NAME = re.compile(
     r"(?P<base>(?P<stamp>[0-9]{8}_[0-9]{6}_[0-9]{6})_"
-    r"(?:(?P<voice>voice_(?:mic1|mic2|mix))(?:_aec-(?:pa|mix|lr(?:_music)?))?"
-    r"|stereo_aec-lr(?:_music)?)"
+    r"(?:(?P<voice>voice_(?:mic1|(?:mic2|mix)(?:_headset)?))(?:_aec-(?:pa|mix|lr(?:_(?:balanced|music))?))?"
+    r"|stereo(?:_headset)?_aec-lr(?:_(?:balanced|music))?)"
     r"(?:_ns)?(?P<agc>_agc)?(?:_gain(?P<gain>12|18|24|30|36))?"
     r"(?:_[1-9][0-9]*)?)(?:_raw)?\.wav"
 )

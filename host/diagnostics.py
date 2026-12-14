@@ -11,13 +11,21 @@ from PySide6.QtWidgets import (
 
 
 REGISTERS = {
-    0x00: "芯片 ID", 0x04: "模拟供电", 0x07: "麦克风偏置", 0x09: "DAC 模拟",
-    0x0B: "线路输出", 0x19: "耳机输出", 0x26: "MIC 1 增益", 0x2A: "MIC 2 增益",
+    0x00: "芯片 ID", 0x04: "模拟供电", 0x07: "麦克风偏置", 0x08: "耳麦 HBIAS",
+    0x09: "DAC 模拟", 0x0B: "线路输出", 0x19: "耳机输出", 0x26: "MIC 1 增益",
+    0x28: "ADC2 选择", 0x2A: "ADC2 增益",
     0x2E: "回采增益", 0x30: "I²S 控制", 0x34: "帧格式", 0x3C: "发送映射",
     0x60: "采样分频", 0x61: "ADC 数字", 0x78: "耳机检测", 0x81: "DAC 数字",
     0x85: "左音量", 0x86: "右音量", 0x87: "EQ 使能",
 }
 SECONDS = 6
+RESPONSE_DB = 10
+
+
+def enough_samples(samples, origin):
+    """Require coverage throughout the test, even if the UI polls faster than the bridge."""
+    buckets = {int((stamp - origin) * 10) for stamp, _ in samples}
+    return all(sum(i in buckets for i in range(s, s + 10)) >= 5 for s in range(0, SECONDS * 10, 10))
 
 
 class History(QWidget):
@@ -67,6 +75,9 @@ class Diagnostics(QDialog):
         self.start = None
         self.finished = False
         self.online = False
+        self.route = None
+        self.ready_since = None
+        self.headset = False
         self.requested = None
         self.last_draw = 0
         layout = QVBoxLayout(self)
@@ -104,10 +115,10 @@ class Diagnostics(QDialog):
                     widget.setMinimumWidth(54)
                 test.addWidget(widget, row, col)
             self.rows.append(widgets)
-        note = QLabel("前 1 秒保持安静，随后说话或拍手。测右回采时，可在主窗口手动播放右声道测试音。",
-                      objectName="secondary")
-        note.setToolTip("底噪取首秒 RMS 电平的中位数。增量为全程最高 RMS 电平减去底噪。")
-        test.addWidget(note, 5, 0, 1, 6)
+        self.note = QLabel(objectName="secondary")
+        self.note.setToolTip(f"底噪取首秒 RMS 中位数，增量为后 5 秒最高 RMS 减去底噪。"
+                             f"耳麦增量达到 {RESPONSE_DB} dB 视为明显响应，仅供参考。测试不保存录音。")
+        test.addWidget(self.note, 5, 0, 1, 6)
         layout.addWidget(box, 1)
 
         box = QFrame(objectName="panel")
@@ -132,16 +143,17 @@ class Diagnostics(QDialog):
             value.setMinimumWidth(44)
             if address is None:
                 value.setToolTip("0x78 的 bit 4 为 HP_DET 原始电平。")
+            elif address == 0x2A:
+                value.setToolTip("MIC 2 与耳麦输入共用 ADC2 增益。")
             grid.addWidget(value, r, c + 2)
             self.values[address] = value
         layout.addWidget(box)
         self.poll = QTimer(self, interval=20, timerType=Qt.TimerType.PreciseTimer)
         self.poll.timeout.connect(self.tick)
-        self.resize(795, 490)
+        self.resize(815, 534)
 
     def showEvent(self, event):
         super().showEvent(event)
-        self.online = False
         self.last_draw = 0
         self.tick()
         self.poll.start()
@@ -149,6 +161,7 @@ class Diagnostics(QDialog):
     def hideEvent(self, event):
         self.poll.stop()
         self.reset()
+        self.route = None
         super().hideEvent(event)
 
     def reset(self):
@@ -157,13 +170,15 @@ class Diagnostics(QDialog):
         self.start = self.requested = None
 
     def begin(self):
-        if self.link.snapshot()["connected"]:
-            self.start = time.monotonic()
-            self.finished = False
-            self.samples.clear()
-            self.run.setEnabled(False)
-            self.last_draw = 0
-            self.tick()
+        self.tick()
+        if self.ready_since is None:
+            return False
+        self.start = time.monotonic()
+        self.finished = False
+        self.samples.clear()
+        self.last_draw = float("-inf")
+        self.tick()
+        return self.start is not None
 
     def request(self):
         self.requested = time.monotonic()
@@ -174,21 +189,30 @@ class Diagnostics(QDialog):
         state = self.link.snapshot()
         now = time.monotonic()
         live = state["connected"]
-        if live != self.online:
+        headset = live and state.get("headset", False)
+        ready = live and state.get("input_ready", True)
+        route = (live, headset, ready)
+        if route != self.route:
             self.reset()
+            self.route = route
             self.online = live
-            if live:
+            self.headset = headset
+            self.ready_since = now if ready else None
+            self.last_draw = float("-inf")
+            if ready:
                 self.request()
-        if live and not self.finished:
+        if ready and not self.finished:
             stamp = state.get("sample_time", now)
             origin = self.start if self.start is not None else now - SECONDS
             while self.samples and self.samples[0][0] < origin:
                 self.samples.popleft()
-            in_window = stamp >= origin and (self.start is None or stamp < self.start + SECONDS)
+            in_window = stamp is not None and max(origin, self.ready_since) <= stamp <= now and (
+                self.start is None or stamp < self.start + SECONDS)
             if in_window and (not self.samples or stamp > self.samples[-1][0]):
                 self.samples.append((stamp, tuple(state["levels"])))
             if self.start is not None and now - self.start >= SECONDS:
                 self.finished = True
+                self.last_draw = float("-inf")
         if now - self.last_draw < 0.075:
             return
         self.last_draw = now
@@ -200,35 +224,55 @@ class Diagnostics(QDialog):
         self.show_levels(now, state)
         self.show_regs(now, state["registers"] if live else {})
 
+    def test_hint(self, now, second_change):
+        if not self.online:
+            return "请先连接设备"
+        if self.ready_since is None:
+            return "等待输入切换与偏置稳定"
+        if self.start is None:
+            return "实时监测  ·  最近 6 秒"
+        if self.finished:
+            if second_change is None or not enough_samples(self.samples, self.start):
+                return "数据不足，请重新测试"
+            if not self.headset:
+                return "已完成  ·  保留本次统计，当前值实时更新"
+            response = "有明显响应" if second_change >= RESPONSE_DB else "未见明显响应"
+            return f"耳麦{response}  ·  增量 {second_change:+.1f} dB"
+        elapsed = now - self.start
+        if elapsed < 1:
+            return "正在测量底噪，请保持安静"
+        action = "请对着耳麦说话" if self.headset else "请说话或拍手"
+        return f"{action}  ·  剩余 {SECONDS - elapsed:.1f} 秒"
+
     def show_levels(self, now, state):
         testing = self.start is not None
         origin = self.start if testing else now - SECONDS
-        self.run.setEnabled(self.online and (not testing or self.finished))
+        self.rows[1][0].setText("耳麦 MIC 4" if self.headset else "MIC 2")
+        self.run.setEnabled(self.ready_since is not None and (not testing or self.finished))
         self.run.setText("再测一次" if self.finished else "采集中…" if testing else "开始 6 秒测试")
-        if not self.online:
-            hint = "请先连接设备"
-        elif not testing:
-            hint = "实时监测  ·  最近 6 秒"
-        elif self.finished:
-            hint = "已完成  ·  保留本次统计，当前值实时更新"
-        elif now - origin < 1:
-            hint = "正在测量底噪，请保持安静"
+        if self.headset:
+            note = f"首秒保持安静，后 5 秒对着耳麦说话。增量达到 {RESPONSE_DB} dB 视为明显响应，仅供参考。"
+        elif self.online and not state.get("headset_supported", True):
+            note = "当前固件第二路为 MIC 2。首秒保持安静，后 5 秒说话或拍手。右回采可手动播放测试音。"
         else:
-            hint = f"请说话或拍手  ·  剩余 {SECONDS - (now - origin):.1f} 秒"
-        self.hint.setText(hint)
+            note = "首秒保持安静，后 5 秒说话或拍手。测右回采时，可在主窗口手动播放右声道测试音。"
+        self.note.setText(note)
+        stamp = state.get("sample_time", now)
+        fresh = self.ready_since is not None and stamp is not None and self.ready_since <= stamp <= now
+        second_change = None
         for i, (_, current, history, noise, highest, delta) in enumerate(self.rows):
-            current.setText(f"{state['levels'][i]:.1f}" if self.online else "—")
+            current.setText(f"{state['levels'][i]:.1f}" if fresh else "—")
             history.plot(self.samples, i, origin, testing)
-            peak = max((v[i] for _, v in self.samples), default=None)
+            peak = max((v[i] for t, v in self.samples if not testing or t >= origin + 1), default=None)
             highest.setText(f"{peak:.1f}" if peak is not None else "—")
             floor = [v[i] for t, v in self.samples if t < origin + 1] if testing else []
-            if floor and now >= origin + 1:
-                baseline = median(floor)
-                noise.setText(f"{baseline:.1f}")
-                delta.setText(f"{peak - baseline:+.1f}")
-            else:
-                noise.setText("—")
-                delta.setText("—")
+            baseline = median(floor) if floor and now >= origin + 1 else None
+            change = peak - baseline if peak is not None and baseline is not None else None
+            noise.setText(f"{baseline:.1f}" if baseline is not None else "—")
+            delta.setText(f"{change:+.1f}" if change is not None else "—")
+            if i == 1:
+                second_change = change
+        self.hint.setText(self.test_hint(now, second_change))
 
     def show_regs(self, now, registers):
         count = sum(a in registers for a in REGISTERS)
