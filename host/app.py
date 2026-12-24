@@ -1,4 +1,4 @@
-"""AC101B desktop audio console. All serial I/O lives in link.py."""
+"""TA31 desktop audio console. All serial I/O lives in link.py."""
 
 import json
 import math
@@ -162,7 +162,7 @@ class Response(QWidget):
 
 
 class MicGain(QSpinBox):
-    # AC101B analog PGA settings below 10 dB are non-uniform.
+    # TA31 analog PGA settings below 10 dB are non-uniform.
     supported = [0, 6, *range(9, 31)]
 
     def __init__(self):
@@ -206,7 +206,7 @@ def clock(seconds):
 class Console(QMainWindow):
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("AC101B 音频控制台 · 全双工 AEC")
+        self.setWindowTitle("TA31 音频控制台 · 全双工 AEC")
         self.setWindowIcon(icon("logo"))
         self.setAcceptDrops(True)
         self.link = Link()
@@ -215,7 +215,7 @@ class Console(QMainWindow):
         self.decoder.ready.connect(self.loaded)
         self.decoder.failed.connect(self.decode_error)
         self.decoder.progress.connect(lambda n: self.track.setText(f"正在解码  {n}%   ·   {self.path.name}"))
-        self.settings = QSettings("AC101B", "AudioConsole")
+        self.settings = QSettings("TA31", "AudioConsole")
         self.diag = None
         self.pending_headset_test = False
         self.presets_db = dict(PRESETS)
@@ -274,7 +274,7 @@ class Console(QMainWindow):
         self.connect_btn = button("连接设备", self.toggle_connection, "connect")
         self.connect_btn.setMinimumWidth(100)
         self.scan()
-        return row(logo, label("AC101B", "brand"), label("音频控制台", "heading"),
+        return row(logo, label("TA31", "brand"), label("音频控制台", "heading"),
                    None, button("硬件诊断", self.diagnose), label("ESP32-P4", "secondary"),
                    self.port, self.refresh, self.connect_btn, space=10)
 

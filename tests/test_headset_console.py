@@ -10,7 +10,7 @@ os.environ["QT_QPA_PLATFORM"] = "offscreen"
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "host"))
 
 from PySide6.QtCore import QCoreApplication, QEvent, QSettings
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QLabel
 
 import app
 
@@ -43,6 +43,12 @@ class HeadsetConsoleTests(unittest.TestCase):
     def connect(self, supported=True):
         self.report(connected=True, headset_supported=supported, input_ready=True)
         self.report(config_ok=True)
+
+    def test_console_and_diagnostics_identify_ta31(self):
+        self.assertIn("TA31", self.window.windowTitle())
+        self.assertEqual(self.window.findChild(QLabel, "brand").text(), "TA31")
+        self.window.diagnose()
+        self.assertIn("TA31", self.window.diag.windowTitle())
 
     def test_board_bias_persists_and_headset_gain_is_independent(self):
         w = self.window

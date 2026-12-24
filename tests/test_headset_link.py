@@ -105,6 +105,7 @@ class HeadsetLinkTests(unittest.TestCase):
         self.bridge.step()
         state = self.state()
         self.assertTrue(state["config_ok"] and state["input_ready"])
+        self.assertRegex(state["status"], r"TA31\s+0x3D")
         self.assertEqual(state["headset_supported"], supported)
         self.assertFalse(state["headset"])
         self.assertEqual(len(self.bridge.configs[0][1]), 17)

@@ -254,7 +254,7 @@ void app_main(void)
         capture_init();
         if (xTaskCreatePinnedToCore(audio_task, "tdm", 4096, NULL, 12, NULL, 1) != pdPASS) abort();
     }
-    printf("AC101B addr=0x%02X init=%s, UART0 -> %d\n",
+    printf("TA31 addr=0x%02X init=%s, UART0 -> %d\n",
            codec_address(), esp_err_to_name(init_error), BAUD);
     fflush(stdout);
     vTaskDelay(pdMS_TO_TICKS(60));

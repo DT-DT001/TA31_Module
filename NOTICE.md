@@ -1,4 +1,4 @@
-# AC101B Module · 许可与源文件
+# TA31 Module · 许可与源文件
 
 **SPDX-License-Identifier: CERN-OHL-S-2.0**
 
@@ -8,10 +8,11 @@
 
 ## 源文件位置 / Source Location
 
-- 项目主页为 <https://github.com/DT-DT001/AC101B_Module>。
-- [V1.1.0 的完整源文件、硬件工程及构建步骤](https://github.com/DT-DT001/AC101B_Module/tree/V1.1.0)于 2026-12-14 发布。此版本增加 CTIA 耳麦测试与录音、全双工 AEC 三档残余抑制及录音电平统计。配套的[固件和 Windows 程序](https://github.com/DT-DT001/AC101B_Module/releases/tag/V1.1.0)随版本发布。
-- V1.0.0 对应的硬件工程、制造资料、程序源码和构建步骤见 <https://github.com/DT-DT001/AC101B_Module/tree/V1.0.0>。
-- V1.0.0 发布日期为 2026-12-14，首次公开 AC101B 双麦音频模块及配套的 ESP32-P4 测试固件、Windows 控制台和测试工具。
+- 项目主页为 <https://github.com/DT-DT001/TA31_Module>。
+- [V1.1.1 源码与设计文件](https://github.com/DT-DT001/TA31_Module/tree/V1.1.1)统一使用 TA31 型号，更新工程、固件、Windows 音频控制台及文档。[下载 V1.1.1](https://github.com/DT-DT001/TA31_Module/releases/tag/V1.1.1)。历史标签保留发布时的工程与程序。
+- [V1.1.0 的完整源文件、硬件工程及构建步骤](https://github.com/DT-DT001/TA31_Module/tree/V1.1.0)于 2026-12-14 发布。此版本增加 CTIA 耳麦测试与录音、全双工 AEC 三档残余抑制及录音电平统计。配套的[固件和 Windows 程序](https://github.com/DT-DT001/TA31_Module/releases/tag/V1.1.0)随版本发布。
+- V1.0.0 对应的硬件工程、制造资料、程序源码和构建步骤见 <https://github.com/DT-DT001/TA31_Module/tree/V1.0.0>。
+- V1.0.0 发布日期为 2026-12-14，首次公开 TA31 双麦音频模块及配套的 ESP32-P4 测试固件、Windows 控制台和测试工具。
 
 ## 第三方组件
 

@@ -1,43 +1,45 @@
-# AC101B Module
+# TA31 双麦音频模块
 
-AC101B 双麦音频模块，配套 ESP32-P4 固件和 Windows 音频控制台。模块集成两路模拟麦克风、两路扬声器功放、右功放回采和耳机接口。电脑通过 USB 转串口播放本地音乐，控制音量和十段硬件 EQ，也可以边播放边录音，对比回声消除前后的 WAV。
+TA31 双麦音频模块兼容树莓派 40PIN GPIO，配套 ESP32-P4 固件和 Windows 音频控制台。模块集成两路模拟麦克风、两路扬声器功放、右功放回采和耳机接口。电脑通过 USB 转串口播放本地音乐，控制音量和十段硬件 EQ，也可以边播放边录音，对比回声消除前后的 WAV。
 
-![AC101B 双麦音频模块正面 3D 渲染图，可见两侧麦克风、耳机插座和左右扬声器接口](开源文件/演示文件/3D_AC101B_Module1.png)
+![TA31 双麦音频模块正面 3D 渲染图，可见两侧麦克风、耳机插座和左右扬声器接口](开源文件/演示文件/3D_TA31_Module1.png)
 
-**[V1.1.0 发布页](https://github.com/DT-DT001/AC101B_Module/releases/tag/V1.1.0)** · [演示文件](开源文件/演示文件) · [接线表](#实际接线) · [耳麦测试](#耳麦测试) · [录音与降噪](#录音与降噪) · [实测记录](TEST-RESULTS.md) · [开源许可](#开源许可)
+**[V1.1.1 发布页](https://github.com/DT-DT001/TA31_Module/releases/tag/V1.1.1)** · [演示文件](开源文件/演示文件) · [接线表](#实际接线) · [耳麦测试](#耳麦测试) · [录音与降噪](#录音与降噪) · [实测记录](TEST-RESULTS.md) · [开源许可](#开源许可)
 
 ## 下载与硬件资料
 
-**V1.1.0 新增全双工回声消除和耳麦测试。** 边放音乐边说话时，在「录音与降噪」里打开 AEC，建议先用默认的「人声优先」。若音乐仍然明显，可试「均衡」或「强抑制」。[查看实板对比](TEST-RESULTS.md#全双工上位机的双参考对比)
+**V1.1.1 统一使用 TA31 型号。** 串口协议、寄存器配置和音频算法与 V1.1.0 相同。已刷 V1.1.0 的板子可直接配合新上位机使用。Windows 版单独保存 TA31 的设置，保留旧版配置。首次使用时请重新选择录音目录，检查增益和自定义 EQ 预设。
 
-从 [V1.0.0](https://github.com/DT-DT001/AC101B_Module/releases/tag/V1.0.0) 升级时，使用板载双麦只需更新上位机。测试 CTIA 耳麦 MIC 4 还需要下方的配套固件。已刷入支持 MIC 4 的固件可直接使用。
+边放音乐边说话时，在「录音与降噪」里打开 AEC，建议先用默认的「人声优先」。若音乐仍然明显，可试「均衡」或「强抑制」。[查看实板对比](TEST-RESULTS.md#全双工上位机的双参考对比)
+
+从 [V1.0.0](https://github.com/DT-DT001/TA31_Module/releases/tag/V1.0.0) 升级时，使用板载双麦只需更新上位机。测试 CTIA 耳麦 MIC 4 还需要下方的配套固件。已刷入支持 MIC 4 的固件可直接使用。
 
 | 文件 | 用途 |
 |---|---|
-| [ESP32-P4 合并固件 · BIN](https://github.com/DT-DT001/AC101B_Module/releases/download/V1.1.0/AC101B-ESP32-P4-V1.1.0-merged.bin) | 适配 16 MB Flash 的 ESP32-P4 v3.1 至 v3.99，写入地址为 0x0 |
-| [Windows x64 上位机 · ZIP](https://github.com/DT-DT001/AC101B_Module/releases/download/V1.1.0/AC101B-Console-Windows-x64-V1.1.0.zip) | 解压后运行，包含 11 秒合成立体声测试曲 |
-| [SHA-256 校验值](https://github.com/DT-DT001/AC101B_Module/releases/download/V1.1.0/SHA256SUMS.txt) | 核对上述两个下载文件 |
-| [嘉立创 EDA 专业版工程](开源文件/工程文件/ProPrj_AS101B_Module_2026-12-14.epro2) | 可编辑的原理图与 PCB 工程 |
-| [原理图](开源文件/原理图/SCH_AC101B_Module.pdf) · [PCB 图](开源文件/生产文件/PCB_AC101B_Module.pdf) | PDF 预览 |
-| [BOM](开源文件/生产文件/BOM_AC101B_Module.xlsx) · [贴片坐标](开源文件/生产文件/PickAndPlace_AC101B_Module.xlsx) · [Gerber](开源文件/生产文件/Gerber_AC101B_Module.zip) | 物料、贴片和制板数据 |
+| [ESP32-P4 合并固件 · BIN](https://github.com/DT-DT001/TA31_Module/releases/download/V1.1.1/TA31-ESP32-P4-V1.1.1-merged.bin) | 适配 16 MB Flash 的 ESP32-P4 v3.1 至 v3.99，写入地址为 0x0 |
+| [Windows x64 上位机 · ZIP](https://github.com/DT-DT001/TA31_Module/releases/download/V1.1.1/TA31-Console-Windows-x64-V1.1.1.zip) | 解压后运行，包含 11 秒合成立体声测试曲 |
+| [SHA-256 校验值](https://github.com/DT-DT001/TA31_Module/releases/download/V1.1.1/SHA256SUMS.txt) | 核对上述两个下载文件 |
+| [嘉立创 EDA 专业版工程](开源文件/工程文件) | 可编辑的原理图与 PCB 工程 |
+| [原理图](开源文件/原理图) | 原理图 PDF |
+| [生产文件](开源文件/生产文件) | PCB 图、BOM、贴片坐标和 Gerber |
 
-原始 EDA 文件名沿用 AS101B_Module，工程和贴片坐标中的 U4 均为 **AC101B**。BOM 中 U4 的型号栏为空，备料时请对照原理图和贴片坐标核实。
+音频编解码器在硬件资料中的位号为 **U4**。备料时请核对相应硬件版本的原理图、BOM 和贴片坐标。
 
 ## 固件烧录
 
-已在 ESP32-P4 v3.2、16 MB Flash、CH343 串口桥上验证。接好模块并确认芯片版本。合并固件从 **0x0** 开始写入，包含引导程序、分区表和应用，会覆盖原有固件及此范围内的 NVS 等数据。请先备份需要保留的数据，并断开上位机的串口连接。
+此前实测平台为 ESP32-P4 v3.2、16 MB Flash 和 CH343 串口桥。接好模块并确认芯片版本。合并固件从 **0x0** 开始写入，包含引导程序、分区表和应用，会覆盖原有固件及此范围内的 NVS 等数据。请先备份需要保留的数据，并断开上位机的串口连接。
 
 在已安装 esptool 5 的终端中进入固件下载目录，把示例中的 COM23 换成实际串口号。
 
 ~~~powershell
-python -m esptool --chip esp32p4 --port COM23 --baud 921600 write-flash 0x0 AC101B-ESP32-P4-V1.1.0-merged.bin
+python -m esptool --chip esp32p4 --port COM23 --baud 921600 write-flash 0x0 TA31-ESP32-P4-V1.1.1-merged.bin
 ~~~
 
 ## 开始使用
 
 1. 确认模块与开发板已接好、共地并供电。先取下耳机。关闭正在占用同一串口的串口助手或 IDF Monitor。
-2. 完整解压上位机 ZIP，运行 `AC101B-Console-FD.exe`，保留旁边的 `_internal` 目录。首次测试用的是 CH343 的 COM23。若换了 USB 口，点「刷新」重新选择。
-3. 点「连接设备」，在底部确认显示 `AC101B 0x3D`。先选「扬声器」，依次用「左」「右」「双声道」试听。两只功放共用 PAEN，左右选择由 PCM 数据实现。
+2. 完整解压上位机 ZIP，运行 `TA31-Console-FD.exe`，保留旁边的 `_internal` 目录。首次测试用的是 CH343 的 COM23。若换了 USB 口，点「刷新」重新选择。
+3. 点「连接设备」，在底部确认显示 `TA31 0x3D`。先选「扬声器」，依次用「左」「右」「双声道」试听。两只功放共用 PAEN，左右选择由 PCM 数据实现。
 4. 点「打开音乐」或将本地文件拖入窗口，再点播放。可用上位机压缩包里的 `Stereo-check.wav`，也可在源码根目录运行 `python tools/make_stereo.py` 生成。支持暂停、停止和拖动进度。播放测试音时音乐会暂停，再点播放可继续。
 5. 「硬件诊断」可与主窗口同时打开。点「刷新寄存器」可查看 21 个寄存器的快照（V1.0.0 为 19 个）。修改参数后需重新刷新，电平则一直更新。
 
@@ -79,7 +81,7 @@ Windows 媒体解码器负责文件格式转换，WAV、MP3 已做解码测试�
 - **左右独立 · 电脑**适合本程序播放的立体声音乐，双麦和语音模式默认使用。P4 对每个 5 ms 的 TDM 输出块报告播放编号、偏移和有效长度。电脑根据实际发送过的 PCM 重建左右参考，分别估计两只喇叭到每只麦克风的路径。每条滤波器覆盖 80 ms，初始参考延时为 31.5 ms。当前版本在 10 至 60 ms 范围搜索参考延时。只有两次独立测量的峰值相符且偏移足够大时才重新对齐。电脑运算在本地进行。
 - **残余抑制**用于电脑双参考模式。默认「人声优先」适合边播放音乐边说话。「均衡」适当增加对剩余音乐的抑制，「强抑制」适合主要想压低背景播放声的场景，可能同时削弱轻声说话。录音前选择，软件会记住上次设置。对比时关闭自动增益，使用「自动匹配」回放。
 - 全双工版参考[乐鑫 ESP-SR 的 AEC 文档](https://docs.espressif.com/projects/esp-sr/zh_CN/latest/esp32p4/acoustic_echo_cancellation/README.html)和[公开接口](https://github.com/espressif/esp-sr/blob/master/include/esp32p4/esp_aec.h)中线性滤波与分档非线性后处理的设计。上位机用 NumPy 独立实现，未集成 ESP-SR 二进制库。每 10 ms 使用同步立体声参考估计回声，区分直达声与较晚的反射，再根据残余信号和预测回声的频谱决定各频带的衰减。近讲声出现时减少抑制。双麦保持 48 kHz，语音模式在处理后转为 16 kHz。原声副本不应用上述消回声处理。
-- **右功放回采 · P4**取自 MIC3，含右路 EQ 和功放的实际输出，适合双喇叭播放相同内容或右声道测试。**播放混音 · P4**取自 P4 发给 AC101B 的左右 PCM 平均值。两者均为语音模式可选的板端单参考算法，滤波长度约 60 ms，无法独立跟踪两只喇叭。
+- **右功放回采 · P4**取自 MIC3，含右路 EQ 和功放的实际输出，适合双喇叭播放相同内容或右声道测试。**播放混音 · P4**取自 P4 发给 TA31 的左右 PCM 平均值。两者均为语音模式可选的板端单参考算法，滤波长度约 60 ms，无法独立跟踪两只喇叭。
 - 静音、耳机或停止播放时，双参考 AEC 没有扬声器信号可用。其他设备或电脑其他程序直接外放的声音、自身说话的房间混响都不在参考内。移动麦克风、改变音量或 EQ 后需要重新适应。语音降噪针对相对平稳的背景声，可能削弱持续纯音。自动增益有峰值限制，播放期间会限制对残余音乐的提升。
 
 上行音频以 10 ms 分包，包含会话号、序号和 CRC32。P4 只在 RAM 中缓存最近 24 包用于重传。上位机等待补包约 140 ms，无法补回时按缺失时长填静音并显示丢包数。正常停录或断开会关闭 WAV 并补齐文件头。若上位机意外退出，P4 在最后一次续期约 1.1 秒后停止上传。强制结束程序可能导致当前文件头未写完。
@@ -88,7 +90,7 @@ Windows 媒体解码器负责文件格式转换，WAV、MP3 已做解码测试�
 
 - 扬声器初始为 −20 dB，耳机初始为 −36 dB。切换输出或重连时会把音量限制在对应起始值或更低。耳机需要手动切换，插孔原始电平仅作观察。硬件诊断中的 IRQ 和 HP_DET 是两个不同信号。
 - 考虑到外部功放的增益，扬声器在 DAC 数字音量上另减 12 dB，耳机在模拟输出上另减 12 dB。每次只逐步调高几 dB。音量滑块范围 −60 至 −6 dB。DAC 数字音量最低钳位在 −64 dB，要完全关闭请点「静音」。
-- 十个滑块控制 AC101B 内部的前十个参数均衡器，两声道联动。中心频率为 63、125、250、500、1000、2000、4000、8000、12000、16000 Hz，Q 为 1.4，增益 ±9 dB。界面曲线是滤波器估算值，不含房间、喇叭响应或总音量。正增益会额外扣除最高提升量的两倍作为余量，因此切换预设时响度也会变。
+- 十个滑块控制 TA31 内部的前十个参数均衡器，两声道联动。中心频率为 63、125、250、500、1000、2000、4000、8000、12000、16000 Hz，Q 为 1.4，增益 ±9 dB。界面曲线是滤波器估算值，不含房间、喇叭响应或总音量。正增益会额外扣除最高提升量的两倍作为余量，因此切换预设时响度也会变。
 - 「归零」清除当前十段增益。「旁通」临时关闭硬件 EQ 并保留曲线。「预设」可命名保存或删除自定义曲线。预设与上次的参数保存在这台电脑上，P4 复位后由上位机重新下发。
 - 0x87 为 0x33 时左右各启用两组 EQ，旁通时为 0x00。0x85/0x86 是实际的数字音量，0x00 为静音，0x81 为 0 dB，其余每码相差 0.5 dB。
 
@@ -121,16 +123,16 @@ H2 的 2、4 脚是板上 VCC，按原理图接模块 5 V 供电，6、9、14 �
 
 ## 工程与复测
 
-本次使用 ESP-IDF v6.1、ESP32-P4 v3.2、16 MB Flash、UART0 经 CH343 转 USB。已有固件的板子可以直接连接。重新烧录会覆盖原固件，请先关闭上位机连接。预编译固件面向 P4 v3.1 及以上的同代芯片，早期 P4 版本需按其版本重新配置 IDF。
+固件使用 ESP-IDF v6.1 构建，实测平台通过 CH343 将 UART0 转为 USB。已有固件的板子可以直接连接。重新烧录会覆盖原固件，请先关闭上位机连接。预编译固件面向 P4 v3.1 及以上的同代芯片，早期 P4 版本需按其版本重新配置 IDF。
 
-在已激活的 ESP-IDF PowerShell 中构建和烧录：
+在已激活的 ESP-IDF PowerShell 中使用以下命令构建和烧录。
 
 ```powershell
 idf.py build
 idf.py -p COM23 -b 921600 flash
 ```
 
-独立合并镜像 `AC101B-ESP32-P4-V1.1.0-merged.bin` 从 0x0 写入，含引导程序和分区表。仅更新应用时使用 `build/ac101b_audio.bin`，本工程分区表的应用偏移为 0x10000。
+独立合并镜像 `TA31-ESP32-P4-V1.1.1-merged.bin` 从 0x0 写入，含引导程序和分区表。仅更新应用时使用 `build/ta31_audio.bin`，本工程分区表的应用偏移为 0x10000。
 
 在 Windows x64 的 Python 3.14 环境中安装依赖、运行测试和打包。发布版采用 Windows 媒体解码器，分发时省略了未使用的 FFmpeg、虚拟键盘、PDF 与 QML 等插件及其专用库。
 
@@ -139,7 +141,7 @@ python -m pip install -r host/requirements.txt
 python host/app.py
 python -m unittest discover -s tests -v
 python tests/speech_benchmark.py
-python -m PyInstaller --windowed --onedir --name AC101B-Console-FD --icon host/console.ico host/app.py
+python -m PyInstaller --windowed --onedir --name TA31-Console-FD --icon host/console.ico host/app.py
 ```
 
 退出上位机后可用 `python host/verify.py COM23` 做数字环回测试。程序关闭模拟 DAC 和功放，分别向左右声道发信号，再逐段测量 −6 dB 设置与旁通的差值。测试结束切回双麦、扬声器 −36 dB、EQ 旁通。若测试被中断，复位 P4 并重新连接可恢复正常输入。
@@ -148,8 +150,8 @@ P4 是 TDM 主机，采用 PCM-A 短帧，4 个 16 位时隙。下行前两槽�
 
 上位机收到有效状态后发送空载荷 `H`，收到 `CAP MIC4` 才开放耳麦功能。`C` 配置包的 16、17 字节载荷均选择板载麦。18 字节格式最后一字节为 1 时选择耳麦，为 0 时选择板载麦。切换后上位机等待配置确认及至少 450 ms 的稳定时间，收到新电平再允许录音。
 
-驱动在 `main/codec.c`，传输与统计在 `main/audio.c` 和 `host/link.py`。录音采集、降采样和重传在 `main/capture.c`，板端单参考处理在 `main/voice.c`，电脑双参考处理在 `host/echo.py`，WAV 保存及界面在 `host/recording.py` 和 `host/recorder_ui.py`。寄存器依据《X-Powers AC101B Datasheet V1.0》第 7 章与本模块原理图，时序可对照 [ESP-IDF P4 I²S 文档](https://docs.espressif.com/projects/esp-idf/en/stable/esp32p4/api-reference/peripherals/i2s.html) 和 [全志 BSP 驱动](https://github.com/radxa/allwinner-bsp/blob/cubie-aiot-v1.4.6/drivers/sound/codecs/ac101b.c)。
+驱动在 `main/codec.c`，传输与统计在 `main/audio.c` 和 `host/link.py`。录音采集、降采样和重传在 `main/capture.c`，板端单参考处理在 `main/voice.c`，电脑双参考处理在 `host/echo.py`，WAV 保存及界面在 `host/recording.py` 和 `host/recorder_ui.py`。寄存器配置依据本模块所用音频编解码器数据手册第 7 章和原理图，时序可对照 [ESP-IDF P4 I²S 文档](https://docs.espressif.com/projects/esp-idf/en/stable/esp32p4/api-reference/peripherals/i2s.html) 和 [全志 BSP 编解码驱动目录](https://github.com/radxa/allwinner-bsp/tree/cubie-aiot-v1.4.6/drivers/sound/codecs)。
 
 ## 开源许可
 
-本项目原创部分采用 [CERN-OHL-S-2.0](LICENSES/CERN-OHL-S-2.0.txt)。硬件设计、源文件位置和第三方组件说明见 [NOTICE.md](NOTICE.md)。本次发布标签为 V1.1.0。固件沿用实板验证的镜像，ESP-IDF 内部应用版本字段为 1，请用发行页的 SHA-256 校验值区分镜像。
+本项目原创部分采用 [CERN-OHL-S-2.0](LICENSES/CERN-OHL-S-2.0.txt)。硬件设计、源文件位置和第三方组件说明见 [NOTICE.md](NOTICE.md)。本次发布标签和固件应用版本均为 `V1.1.1`，应用名为 `ta31_audio`。下载后可用发布页的 SHA-256 清单核对镜像和上位机。

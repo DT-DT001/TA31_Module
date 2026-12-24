@@ -1,4 +1,4 @@
-"""AC101B serial transport. All potentially blocking I/O lives on one worker."""
+"""TA31 serial transport. All potentially blocking I/O lives on one worker."""
 from __future__ import annotations
 
 import math
@@ -294,7 +294,7 @@ class Link:
         if (output not in ("spk", "hp") or not -60 <= volume <= -6 or
                 not (0 <= gain1 <= 30 and 0 <= gain2 <= 30) or
                 len(bands) != 10 or any(abs(b) > 9 for b in bands) or not 0 <= bias <= 4):
-            raise ValueError("参数超出 AC101B 调试范围")
+            raise ValueError("参数超出 TA31 调试范围")
         cfg = struct.pack("<17b", output == "hp", volume, mute, gain1, gain2, eq_on, *bands, bias)
         with self._lock:
             if headset and not self._state["headset_supported"]:
@@ -432,7 +432,7 @@ class Link:
                 if not r:
                     continue
                 if r.error or r.address not in (0x3D, 0x3E):
-                    raise RuntimeError(f"AC101B 初始化或配置失败 ({r.error})，检查供电、I²C 和复位线")
+                    raise RuntimeError(f"TA31 初始化或配置失败 ({r.error})，检查供电、I²C 和复位线")
                 if report is None:
                     # No bytes are sent before the firmware has identified itself.
                     device.write(packet("B", data=b"\x00"))
@@ -475,7 +475,7 @@ class Link:
                 rec_args = self._rec_args if rec_id else None
                 retries = self._retries(now)
                 self._state.update(connected=True, config_ok=ready, irq=r.irq, sample_time=deadline - 1.5,
-                                   status=f"{port}  ·  AC101B  0x{r.address:02X}" + ("" if ready else "  ·  参数写入中"),
+                                   status=f"{port}  ·  TA31  0x{r.address:02X}" + ("" if ready else "  ·  参数写入中"),
                                    levels=[v / 10 for v in (r.mic1, r.mic2, r.feedback)],
                                    underruns=r.underruns, crc_errors=r.crc_errors - crc_base)
                 if r.tag == tag and self._state["playing"]:

@@ -1,4 +1,4 @@
-"""Run a silent AC101B digital loopback test with the GUI disconnected."""
+"""Run a silent TA31 digital loopback test with the GUI disconnected."""
 import argparse
 import math
 import statistics
@@ -16,9 +16,9 @@ def get_report(device, predicate=lambda r: True):
         r = parse(device.readline())
         if r and predicate(r):
             if r.error or r.address not in (0x3D, 0x3E):
-                raise RuntimeError(f"AC101B error {r.error}")
+                raise RuntimeError(f"TA31 error {r.error}")
             return r
-    raise TimeoutError("No matching AC101B acknowledgement")
+    raise TimeoutError("No matching TA31 acknowledgement")
 
 
 def check_register(device, reg, expected):
@@ -69,7 +69,7 @@ def measure(device, freq, channels="LR"):
 
 def run(device):
     initial = get_report(device)
-    print(f"AC101B 0x{initial.address:02X}")
+    print(f"TA31 0x{initial.address:02X}")
     check_register(device, 0, 0x17)
     device.write(packet("S"))
     time.sleep(.12)

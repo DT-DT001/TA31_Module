@@ -68,7 +68,7 @@ class Diagnostics(QDialog):
     def __init__(self, parent, link):
         super().__init__(parent)
         self.link = link
-        self.setWindowTitle("AC101B  ·  输入诊断与寄存器")
+        self.setWindowTitle("TA31  ·  输入诊断与寄存器")
         self.setStyleSheet("QDialog { background:#edf1f4; }")
         self.setModal(False)
         self.samples = deque()

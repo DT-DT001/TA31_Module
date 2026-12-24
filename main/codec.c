@@ -1,5 +1,4 @@
-// AC101B, X-Powers datasheet v1.0, sections 7.2 and 7.3. This device uses
-// 8-bit register addresses AND 8-bit data, unlike AC101.
+// TA31 audio module. The codec uses 8-bit register addresses and 8-bit data.
 #include "codec.h"
 
 #include <math.h>
@@ -11,7 +10,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
-#define TAG "AC101B"
+#define TAG "TA31"
 #define CHECK(expr) ESP_RETURN_ON_ERROR((expr), TAG, "%s", #expr)
 
 enum {
@@ -127,7 +126,7 @@ static esp_err_t find_chip(void)
         CHECK(i2c_master_bus_rm_device(dev));
         dev = NULL;
     }
-    ESP_LOGE(TAG, "No AC101B ID 0x17 at 0x3D/0x3E. Check VCC, GND, SDA2, SCK3, RST5");
+    ESP_LOGE(TAG, "No TA31 ID 0x17 at 0x3D/0x3E. Check VCC, GND, SDA2, SCK3, RST5");
     return ESP_ERR_NOT_FOUND;
 }
 
@@ -292,7 +291,7 @@ static esp_err_t write_band(int band, int db)
     return ESP_OK;
 }
 
-// AC101B rev. 1.0 pp. 29, 39-41, 59. MIC4 and the second board mic
+// Register reference pp. 29, 39-41, 59. MIC4 and the second board mic
 // share ADC2, its PGA and slot 1. The headphone DAC is independent.
 static esp_err_t select_adc2(bool headset)
 {
