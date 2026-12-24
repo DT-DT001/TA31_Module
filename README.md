@@ -19,6 +19,7 @@ TA31 双麦音频模块兼容树莓派 40PIN GPIO，配套 ESP32-P4 固件和 Wi
 | [ESP32-P4 合并固件 · BIN](https://github.com/DT-DT001/TA31_Module/releases/download/V1.1.1/TA31-ESP32-P4-V1.1.1-merged.bin) | 适配 16 MB Flash 的 ESP32-P4 v3.1 至 v3.99，写入地址为 0x0 |
 | [Windows x64 上位机 · ZIP](https://github.com/DT-DT001/TA31_Module/releases/download/V1.1.1/TA31-Console-Windows-x64-V1.1.1.zip) | 解压后运行，包含 11 秒合成立体声测试曲 |
 | [SHA-256 校验值](https://github.com/DT-DT001/TA31_Module/releases/download/V1.1.1/SHA256SUMS.txt) | 核对上述两个下载文件 |
+| [TA31 芯片规格书 V1.0 · PDF](开源文件/TA31_Datasheet/X-Powers_TA31_Datasheet_V1.0.pdf) | X-Powers 芯片引脚、电气参数、音频接口与寄存器说明 |
 | [嘉立创 EDA 专业版工程](开源文件/工程文件) | 可编辑的原理图与 PCB 工程 |
 | [原理图](开源文件/原理图) | 原理图 PDF |
 | [生产文件](开源文件/生产文件) | PCB 图、BOM、贴片坐标和 Gerber |
